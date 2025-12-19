@@ -1,0 +1,49 @@
+import argparse
+import sys
+import signal
+
+
+from src.Server import Server
+from src.Utils import get_layer_output , get_log , save_log
+import src.Log
+import yaml
+from src.partition.controller import Controller
+from src.partition.handle_data import Data
+from src.partition.dijkstra import Dijkstra
+
+parser = argparse.ArgumentParser(description="Split learning framework with controller.")
+args = parser.parse_args()
+
+with open('cfg/config.yaml', 'r', encoding='utf-8') as file:
+    config = yaml.safe_load(file)
+
+kafka_bootstrap_servers = config["kafka"]["bootstrap-servers"]
+
+
+def signal_handler(sig, frame):
+    print("\nCatch stop signal Ctrl+C. Stop the program.")
+    # delete_old_queues (RabbitMQ cleanup) đã được loại bỏ
+    sys.exit(0)
+
+if __name__ == "__main__":
+    if config["partition"]["auto"] :
+        if config["partition"]["re-measure"] :
+            app = Controller(config)
+            data = app.run()
+            layer_times = data["layer_times"]
+            comm_times = data["comm_times"]
+            cost = Data(layer_times, comm_times).run()
+            dijkstra_app = Dijkstra(cost, data["name_devices"])
+            split_point = get_layer_output(dijkstra_app.run())
+            # delete_old_queues (RabbitMQ cleanup) đã được loại bỏ
+            save_log(split_point)
+        else:
+            split_point = get_log()
+
+        print(f"split point {split_point}")
+        signal.signal(signal.SIGINT, signal_handler)
+        server = Server(config, split_point)
+    else :
+        server = Server(config , -1)
+    server.start()
+    src.Log.print_with_color("Ok, ready!", "green")
